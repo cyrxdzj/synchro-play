@@ -1,42 +1,38 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { App as AntdApp, Button, Result, Spin, Tag, Tooltip } from 'antd';
 import {
-    CopyOutlined,
+    Alert,
+    App as AntdApp,
+    Button,
+    Col,
+    Flex,
+    Image,
+    Input,
+    Result,
+    Row,
+    Select,
+    Spin,
+    Tag,
+    Typography,
+} from 'antd';
+import {
     DisconnectOutlined,
     LoadingOutlined,
     QrcodeOutlined,
     StopOutlined,
     TeamOutlined,
 } from '@ant-design/icons';
-import { Card, Image, Text } from '@cyrxdzj/cyrx-design';
+import { Card, Text } from '@cyrxdzj/cyrx-design';
 
 import PageFrame from '../components/PageFrame.jsx';
 import SyncPlayer from '../components/SyncPlayer.jsx';
 import VideoLibrary from '../components/VideoLibrary.jsx';
 import { ConnectionTag, RoleTag } from '../components/StatusTags.jsx';
-import { closeRoom, createRoom, fetchVideos, getRoom } from '../lib/api.js';
+import { closeRoom, createRoom, fetchNetworkInfo, fetchVideos, getRoom } from '../lib/api.js';
+import { isValidIPv4 } from '../lib/network.js';
 import { clearStoredRoomId, loadStoredRoomId, storeRoomId } from '../lib/roomStore.js';
 import { navigateFromTitle } from '../lib/titleNav.js';
 import { useRoomSocket } from '../lib/useRoomSocket.js';
-
-async function copyText(text) {
-    if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(text);
-        return;
-    }
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.top = '-1000px';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const succeeded = document.execCommand('copy');
-    textarea.remove();
-    if (!succeeded) throw new Error('copy failed');
-}
 
 export default function MasterPage() {
     const navigate = useNavigate();
@@ -50,6 +46,11 @@ export default function MasterPage() {
     const [videosLoading, setVideosLoading] = useState(false);
     const [videosError, setVideosError] = useState(null);
     const [ending, setEnding] = useState(false);
+    const [networkInfo, setNetworkInfo] = useState(null);
+    const [qrHostSelection, setQrHostSelection] = useState('auto');
+    const [manualHost, setManualHost] = useState('');
+    const [manualHostError, setManualHostError] = useState('');
+    const [qrHostLoading, setQrHostLoading] = useState(false);
 
     const {
         state,
@@ -57,7 +58,6 @@ export default function MasterPage() {
         status,
         fatalError,
         notice,
-        joinUrl,
         libraryVersion,
         sendControl,
         getServerNow,
@@ -71,6 +71,9 @@ export default function MasterPage() {
             setRoomLoading(true);
             setRoomError(null);
             setRoomInfo(null);
+            setQrHostSelection('auto');
+            setManualHost('');
+            setManualHostError('');
             try {
                 const storedRoomId = loadStoredRoomId();
                 let info = null;
@@ -98,6 +101,21 @@ export default function MasterPage() {
             cancelled = true;
         };
     }, [bootNonce]);
+
+    // 获取本机网卡 IPv4 列表，供修改二维码 IP 时选择。
+    useEffect(() => {
+        let cancelled = false;
+        fetchNetworkInfo()
+            .then((info) => {
+                if (!cancelled) setNetworkInfo(info);
+            })
+            .catch(() => {
+                // 获取失败时仍可手动指定 IP。
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     // 中心服务器重启或房间失效时，主控端自动创建一个新房间并刷新二维码。
     useEffect(() => {
@@ -132,17 +150,6 @@ export default function MasterPage() {
     const handleSelectVideo = (video) => {
         const sent = sendControl({ action: 'select-video', videoId: video.id });
         if (!sent) message.warning('尚未连接中心服务器，请稍候再试');
-    };
-
-    const handleCopyJoinUrl = async () => {
-        const target = joinUrl || roomInfo?.joinUrl;
-        if (!target) return;
-        try {
-            await copyText(target);
-            message.success('加入链接已复制');
-        } catch {
-            message.info(`请手动复制加入链接：${target}`);
-        }
     };
 
     const leaveRoomTo = async (targetPath) => {
@@ -201,38 +208,90 @@ export default function MasterPage() {
         });
     };
 
+    const qrHostOptions = useMemo(() => {
+        const addresses = networkInfo?.addresses || [];
+        return [
+            { value: 'auto', label: '自动选择（推荐）' },
+            ...addresses.map((item) => ({
+                value: item.address,
+                label: `${item.address}${item.name ? ` · ${item.name}` : ''}${item.recommended ? '（推荐）' : ''}`,
+            })),
+            { value: 'manual', label: '手动指定 IP 地址' },
+        ];
+    }, [networkInfo]);
+
+    // 修改二维码使用的 IP：服务器统一生成加入链接和二维码，主控只保存并展示结果。
+    const applyQrHost = async (host, selection) => {
+        if (!roomInfo) return false;
+        setQrHostLoading(true);
+        try {
+            const updated = await getRoom(roomInfo.id, host);
+            setRoomInfo(updated);
+            setQrHostSelection(selection);
+            if (host) setManualHost(host);
+            return true;
+        } catch (error) {
+            message.error(error?.message || '修改二维码 IP 地址失败');
+            return false;
+        } finally {
+            setQrHostLoading(false);
+        }
+    };
+
+    const handleQrHostSelect = async (value) => {
+        if (value === 'manual') {
+            setQrHostSelection('manual');
+            setManualHostError('');
+            if (!manualHost) {
+                try {
+                    const currentHost = new URL(roomInfo.joinUrl).hostname;
+                    if (isValidIPv4(currentHost)) setManualHost(currentHost);
+                } catch {
+                    // 忽略。
+                }
+            }
+            return;
+        }
+
+        const previousSelection = qrHostSelection;
+        setQrHostSelection(value);
+        setManualHostError('');
+        const host = value === 'auto' ? null : value;
+        const done = await applyQrHost(host, value);
+        if (!done) setQrHostSelection(previousSelection);
+    };
+
+    const handleManualHostApply = async () => {
+        const candidate = manualHost.trim();
+        if (!isValidIPv4(candidate)) {
+            setManualHostError('请输入有效的 IPv4 地址，例如 192.168.1.20');
+            return;
+        }
+        setManualHost(candidate);
+        setManualHostError('');
+        await applyQrHost(candidate, 'manual');
+    };
+
+    const loadingScreen = (
+        <PageFrame navActive="master" onNavigate={handleTitleNavigate}>
+            <Card>
+                <Flex vertical align="center" gap={12}>
+                    <Spin size="large" />
+                    <Text type="h4">正在创建放映房间…</Text>
+                    <Text>正在连接 Express 中心服务器</Text>
+                </Flex>
+            </Card>
+        </PageFrame>
+    );
+
     if (roomLoading || (fatalError?.code === 'ROOM_NOT_FOUND' && roomInfo)) {
-        return (
-            <PageFrame navActive="master" onNavigate={handleTitleNavigate}>
-                <Card
-                    simple_mode
-                    custom_style={{
-                        padding: 'clamp(24px, 4vw, 48px)',
-                        borderRadius: '30px',
-                    }}
-                >
-                    <div className="center-state">
-                        <Spin size="large" />
-                        <Text type="h4" bold>
-                            正在创建放映房间…
-                        </Text>
-                        <div className="center-state-text">正在连接 Express 中心服务器</div>
-                    </div>
-                </Card>
-            </PageFrame>
-        );
+        return loadingScreen;
     }
 
     if (!roomInfo) {
         return (
             <PageFrame navActive="master" onNavigate={handleTitleNavigate}>
-                <Card
-                    simple_mode
-                    custom_style={{
-                        padding: 'clamp(22px, 3vw, 40px)',
-                        borderRadius: '30px',
-                    }}
-                >
+                <Card>
                     <Result
                         status="error"
                         title="无法连接中心服务器"
@@ -260,13 +319,7 @@ export default function MasterPage() {
         const replaced = fatalError.code === 'MASTER_REPLACED';
         return (
             <PageFrame navActive="master" onNavigate={handleTitleNavigate}>
-                <Card
-                    simple_mode
-                    custom_style={{
-                        padding: 'clamp(22px, 3vw, 40px)',
-                        borderRadius: '30px',
-                    }}
-                >
+                <Card>
                     <Result
                         status="warning"
                         icon={<DisconnectOutlined />}
@@ -301,147 +354,138 @@ export default function MasterPage() {
     const isPlaying = Boolean(state?.isPlaying);
     const connected = status === 'open';
     const slaveCount = presence?.slaveCount ?? 0;
-    const displayJoinUrl = joinUrl || roomInfo.joinUrl;
 
     return (
         <PageFrame navActive="master" onNavigate={handleTitleNavigate}>
-            <div className="master-grid">
-                <main className="master-main">
-                    <Card
-                        simple_mode
-                        custom_style={{
-                            padding: 'clamp(14px, 2vw, 22px)',
-                            borderRadius: '28px',
-                        }}
-                    >
-                        <div className="player-head">
-                            <div className="player-head-copy">
-                                <div className="eyebrow">{currentVideo ? '正在放映' : '等待选片'}</div>
-                                <Text
-                                    type="h3"
-                                    bold
-                                    custom_style={{
-                                        display: 'block',
-                                        fontSize: 'clamp(20px, 2.2vw, 30px)',
-                                        lineHeight: 1.3,
-                                    }}
-                                >
-                                    {currentVideo?.title || '尚未选择影片'}
-                                </Text>
-                            </div>
-                            <div className="player-head-tags">
-                                <RoleTag role="master" />
-                                <ConnectionTag status={status} />
-                                {currentVideo && (
-                                    <Tag color={isPlaying ? 'green' : 'default'} className="status-tag">
-                                        {isPlaying ? '播放中' : '已暂停'}
-                                    </Tag>
-                                )}
-                                <Button
-                                    danger
-                                    icon={<StopOutlined />}
-                                    onClick={requestEndRoom}
-                                    loading={ending}
-                                    className="head-action-button"
-                                >
-                                    结束房间
-                                </Button>
-                            </div>
-                        </div>
+            <Row gutter={[16, 16]}>
+                <Col xs={24} xl={16}>
+                    <Card>
+                        <Flex vertical gap={12}>
+                            <Flex justify="space-between" align="flex-start" wrap gap={8}>
+                                <Flex vertical gap={0}>
+                                    <Text type="h4">{currentVideo ? '正在放映' : '等待选片'}</Text>
+                                    <Text type="h3">{currentVideo?.title || '尚未选择影片'}</Text>
+                                </Flex>
+                                <Flex align="center" wrap gap={4}>
+                                    <RoleTag role="master" />
+                                    <ConnectionTag status={status} />
+                                    {currentVideo && (
+                                        <Tag color={isPlaying ? 'green' : 'default'}>
+                                            {isPlaying ? '播放中' : '已暂停'}
+                                        </Tag>
+                                    )}
+                                    <Button
+                                        danger
+                                        icon={<StopOutlined />}
+                                        onClick={requestEndRoom}
+                                        loading={ending}
+                                    >
+                                        结束房间
+                                    </Button>
+                                </Flex>
+                            </Flex>
 
-                        <SyncPlayer
-                            state={state}
-                            getServerNow={getServerNow}
-                            sendControl={sendControl}
-                            isMaster
+                            <SyncPlayer
+                                state={state}
+                                getServerNow={getServerNow}
+                                sendControl={sendControl}
+                                isMaster
+                                connected={connected}
+                            />
+
+                            <Text>
+                                房间里的所有设备都可以暂停、播放和调整进度；只有主控本机会输出声音。
+                            </Text>
+                        </Flex>
+                    </Card>
+                </Col>
+
+                <Col xs={24} xl={8}>
+                    <Flex vertical gap={16}>
+                        <Card>
+                            <Flex vertical gap={12}>
+                                <Flex justify="center" align="center" gap={8}>
+                                    <QrcodeOutlined />
+                                    <Text type="h3">邀请从控加入</Text>
+                                </Flex>
+
+                                <Flex gap={16} align="flex-start" wrap>
+                                    <Image
+                                        src={roomInfo.qrUrl}
+                                        width={140}
+                                        alt={`加入房间 ${roomInfo.id} 的二维码`}
+                                    />
+                                    <Flex vertical gap={4} flex={1}>
+                                        <Text>连接码</Text>
+                                        <Text type="h2">{roomInfo.id}</Text>
+                                        <Typography.Paragraph copyable={{ text: roomInfo.joinUrl }}>
+                                            {roomInfo.joinUrl}
+                                        </Typography.Paragraph>
+                                        <Flex>
+                                            <Tag color={slaveCount > 0 ? '#000088' : 'default'} icon={<TeamOutlined />}>
+                                                {slaveCount > 0 ? `已连接从控 ${slaveCount} 台` : '等待从控加入'}
+                                            </Tag>
+                                        </Flex>
+                                    </Flex>
+                                </Flex>
+
+                                <Flex vertical gap={4}>
+                                    <Text>二维码 IP 地址</Text>
+                                    <Select
+                                        value={qrHostSelection}
+                                        options={qrHostOptions}
+                                        onChange={handleQrHostSelect}
+                                        loading={qrHostLoading}
+                                        disabled={qrHostLoading}
+                                    />
+                                    {qrHostSelection === 'manual' && (
+                                        <Flex vertical gap={4}>
+                                            <Flex gap={8} wrap>
+                                                <Input
+                                                    value={manualHost}
+                                                    onChange={(event) => {
+                                                        setManualHost(event.target.value);
+                                                        if (manualHostError) setManualHostError('');
+                                                    }}
+                                                    onPressEnter={handleManualHostApply}
+                                                    placeholder="例如 192.168.1.20"
+                                                    disabled={qrHostLoading}
+                                                    status={manualHostError ? 'error' : ''}
+                                                />
+                                                <Button
+                                                    type="primary"
+                                                    onClick={handleManualHostApply}
+                                                    loading={qrHostLoading}
+                                                >
+                                                    应用 IP
+                                                </Button>
+                                            </Flex>
+                                            {manualHostError && (
+                                                <Alert type="error" showIcon message={manualHostError} />
+                                            )}
+                                        </Flex>
+                                    )}
+                                </Flex>
+
+                                <Text>
+                                    二维码和加入链接由中心服务器生成。修改 IP 只会改变二维码和链接里的地址，不会改变当前服务器连接；请确保从控设备能访问所选 IP。
+                                </Text>
+                            </Flex>
+                        </Card>
+
+                        <VideoLibrary
+                            videos={videos}
+                            loading={videosLoading}
+                            error={videosError}
+                            currentVideoId={currentVideo?.id || null}
+                            onSelect={handleSelectVideo}
+                            onRefresh={refreshVideos}
+                            onUploaded={refreshVideos}
                             connected={connected}
                         />
-
-                        <div className="player-footnote">
-                            房间里的所有设备都可以暂停、播放和调整进度；只有主控本机会输出声音。
-                        </div>
-                    </Card>
-                </main>
-
-                <aside className="master-side">
-                    <Card
-                        simple_mode
-                        custom_style={{
-                            padding: 'clamp(16px, 2vw, 24px)',
-                            borderRadius: '26px',
-                        }}
-                    >
-                        <div className="section-head">
-                            <div>
-                                <div className="eyebrow">邀请从控</div>
-                                <Text type="h4" bold>
-                                    扫码或输入连接码
-                                </Text>
-                            </div>
-                            <span className="section-head-icon">
-                                <QrcodeOutlined />
-                            </span>
-                        </div>
-
-                        <div className="join-body">
-                            <div className="qr-wrap qr-wrap--compact">
-                                <Image
-                                    src={roomInfo.qrUrl}
-                                    fill_width
-                                    alt={`加入房间 ${roomInfo.id} 的二维码`}
-                                />
-                            </div>
-
-                            <div className="join-info">
-                                <div className="room-code-block room-code-block--compact">
-                                    <span className="room-code-label">连接码</span>
-                                    <span className="room-code-value">{roomInfo.id}</span>
-                                </div>
-
-                                <div className="join-url-row">
-                                    <span className="join-url" title={displayJoinUrl}>
-                                        {displayJoinUrl}
-                                    </span>
-                                    <Tooltip title="复制加入链接">
-                                        <Button
-                                            type="text"
-                                            shape="circle"
-                                            icon={<CopyOutlined />}
-                                            onClick={handleCopyJoinUrl}
-                                            aria-label="复制加入链接"
-                                        />
-                                    </Tooltip>
-                                </div>
-
-                                <div className="presence-row presence-row--start">
-                                    <Tag
-                                        color={slaveCount > 0 ? 'blue' : 'default'}
-                                        icon={<TeamOutlined />}
-                                        className="presence-tag"
-                                    >
-                                        {slaveCount > 0 ? `已连接从控 ${slaveCount} 台` : '等待从控加入'}
-                                    </Tag>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="join-hint join-hint--compact">
-                            二维码和链接由中心服务器生成 · 用手机相机或浏览器扫码加入 · 其他设备需与本机处于同一局域网
-                        </div>
-                    </Card>
-
-                    <VideoLibrary
-                        videos={videos}
-                        loading={videosLoading}
-                        error={videosError}
-                        currentVideoId={currentVideo?.id || null}
-                        onSelect={handleSelectVideo}
-                        onRefresh={refreshVideos}
-                        onUploaded={refreshVideos}
-                        connected={connected}
-                    />
-                </aside>
-            </div>
+                    </Flex>
+                </Col>
+            </Row>
         </PageFrame>
     );
 }

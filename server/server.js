@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import { createServer } from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +48,22 @@ function isFiniteNumber(value) {
     return typeof value === 'number' && Number.isFinite(value);
 }
 
+async function removeFileWithRetry(filePath, attempts = 8, delayMs = 120) {
+    let lastError;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+        try {
+            await fsp.unlink(filePath);
+            return;
+        } catch (error) {
+            lastError = error;
+            if (error?.code === 'ENOENT') throw error;
+            if (!['EBUSY', 'EPERM', 'EACCES'].includes(error?.code)) throw error;
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+    }
+    throw lastError;
+}
+
 function sanitizeUploadName(rawName) {
     let name = String(rawName || '').replace(/\\/g, '/');
     name = path.posix.basename(name).trim();
@@ -85,11 +102,7 @@ function isLoopbackHostname(hostname) {
     return normalized === 'localhost' || normalized === '::1' || normalized.startsWith('127.');
 }
 
-/**
- * 挑选一个最适合让局域网内其他设备访问的本机 IPv4 地址。
- * 虚拟网卡（VPN、虚拟机、WSL 等）会被降权，Wi-Fi / 有线网卡会被优先。
- */
-export function preferredLanIp(interfaces = os.networkInterfaces()) {
+function rankLanCandidates(interfaces = os.networkInterfaces()) {
     const candidates = [];
 
     for (const [name, addresses] of Object.entries(interfaces)) {
@@ -115,7 +128,34 @@ export function preferredLanIp(interfaces = os.networkInterfaces()) {
     }
 
     candidates.sort((a, b) => b.score - a.score);
-    return candidates[0]?.address || null;
+    return candidates;
+}
+
+/**
+ * 列出本机所有可用的非回环 IPv4 地址，并按照适合局域网访问的程度排序。
+ * 同时保留虚拟网卡（VPN、虚拟机等），方便用户在多网卡环境中手动选择。
+ */
+export function listLanAddresses(interfaces = os.networkInterfaces()) {
+    const seen = new Set();
+    return rankLanCandidates(interfaces)
+        .filter((candidate) => {
+            if (seen.has(candidate.address)) return false;
+            seen.add(candidate.address);
+            return true;
+        })
+        .map((candidate, index) => ({
+            address: candidate.address,
+            name: candidate.name,
+            recommended: index === 0,
+        }));
+}
+
+/**
+ * 挑选一个最适合让局域网内其他设备访问的本机 IPv4 地址。
+ * 虚拟网卡（VPN、虚拟机、WSL 等）会被降权，Wi-Fi / 有线网卡会被优先。
+ */
+export function preferredLanIp(interfaces = os.networkInterfaces()) {
+    return rankLanCandidates(interfaces)[0]?.address || null;
 }
 
 // ---------------------------------------------------------------------------
@@ -239,6 +279,17 @@ export function createSynchroServer(options = {}) {
     // 来源地址（用于二维码与邀请链接）
     // ------------------------------------------------------------------
 
+    function requestProtocol(req) {
+        const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+        return forwardedProto === 'https' ? 'https' : 'http';
+    }
+
+    function requestPort(req) {
+        const hostHeader = req.headers.host || `localhost:${actualPort}`;
+        const portMatch = hostHeader.match(/:(\d+)$/);
+        return portMatch ? portMatch[1] : String(actualPort);
+    }
+
     function requestOrigin(req) {
         const hostHeader = req.headers.host || `localhost:${actualPort}`;
         let hostname;
@@ -248,31 +299,49 @@ export function createSynchroServer(options = {}) {
             hostname = 'localhost';
         }
 
-        const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-        const protocol = forwardedProto === 'https' ? 'https' : 'http';
+        const protocol = requestProtocol(req);
         if (!isLoopbackHostname(hostname)) {
             return `${protocol}://${hostHeader}`;
         }
 
-        const portMatch = hostHeader.match(/:(\d+)$/);
-        const effectivePort = portMatch ? portMatch[1] : String(actualPort);
+        const effectivePort = requestPort(req);
         const lanIp = preferredLanIp();
         if (lanIp) return `http://${lanIp}:${effectivePort}`;
         return `http://localhost:${effectivePort}`;
     }
 
-    function buildJoinUrl(req, roomId) {
+    function hostOverrideFromQuery(req) {
+        const rawHost = req.query?.host;
+        if (rawHost === undefined || rawHost === null) return { host: null };
+        const host = String(rawHost).trim();
+        if (!host) return { host: null };
+        if (!net.isIPv4(host)) {
+            return { error: 'IP 地址格式不正确，请输入有效的 IPv4 地址' };
+        }
+        return { host };
+    }
+
+    function buildJoinUrl(req, roomId, hostOverride = null) {
+        if (hostOverride) {
+            return `${requestProtocol(req)}://${hostOverride}:${requestPort(req)}/join/${roomId}`;
+        }
         return `${requestOrigin(req)}/join/${roomId}`;
     }
 
-    function publicRoomInfo(room, req) {
+    function qrPathFor(roomId, hostOverride = null) {
+        const query = hostOverride ? `?host=${encodeURIComponent(hostOverride)}` : '';
+        return `/api/rooms/${roomId}/qr${query}`;
+    }
+
+    function publicRoomInfo(room, req, hostOverride = null) {
         return {
             id: room.id,
-            joinUrl: buildJoinUrl(req, room.id),
-            qrUrl: `/api/rooms/${room.id}/qr`,
+            joinUrl: buildJoinUrl(req, room.id, hostOverride),
+            qrUrl: qrPathFor(room.id, hostOverride),
             createdAt: room.createdAt,
             masterOnline: Boolean(room.master),
             slaveCount: room.slaves.size,
+            qrHost: hostOverride,
         };
     }
 
@@ -353,6 +422,23 @@ export function createSynchroServer(options = {}) {
         const payload = { type: 'library', videos };
         for (const ws of sockets) {
             if (ws.meta) sendJson(ws, payload);
+        }
+    }
+
+    function clearVideoFromRooms(videoId) {
+        const now = Date.now();
+        for (const room of rooms.values()) {
+            if (room.state.video?.id !== videoId) continue;
+            room.state.video = null;
+            room.state.isPlaying = false;
+            room.state.position = 0;
+            room.state.anchorServerTime = now;
+            room.state.duration = null;
+            room.state.updatedBy = 'master';
+            room.state.updatedAt = now;
+            room.state.revision += 1;
+            room.lastActivity = now;
+            broadcastState(room);
         }
     }
 
@@ -827,6 +913,62 @@ export function createSynchroServer(options = {}) {
         }
     });
 
+    app.delete('/api/videos/:id', async (req, res, next) => {
+        const rawId = String(req.params.id || '');
+        const fileName = path.basename(rawId);
+        const extension = path.extname(fileName).toLowerCase();
+        if (
+            !fileName ||
+            fileName !== rawId ||
+            fileName.startsWith('.') ||
+            !VIDEO_EXTENSIONS.has(extension)
+        ) {
+            jsonError(res, 404, 'VIDEO_NOT_FOUND', '视频不存在或已经被移除');
+            return;
+        }
+
+        const filePath = path.join(mediaDir, fileName);
+        try {
+            const stat = await fsp.stat(filePath);
+            if (!stat.isFile()) {
+                jsonError(res, 404, 'VIDEO_NOT_FOUND', '视频不存在或已经被移除');
+                return;
+            }
+        } catch {
+            jsonError(res, 404, 'VIDEO_NOT_FOUND', '视频不存在或已经被移除');
+            return;
+        }
+
+        try {
+            await removeFileWithRetry(filePath);
+        } catch (error) {
+            if (error?.code === 'ENOENT') {
+                jsonError(res, 404, 'VIDEO_NOT_FOUND', '视频不存在或已经被移除');
+                return;
+            }
+            if (['EBUSY', 'EPERM', 'EACCES'].includes(error?.code)) {
+                jsonError(res, 409, 'VIDEO_IN_USE', '影片正在被使用，请先暂停播放或切换到其他影片后再删除');
+                return;
+            }
+            next(error);
+            return;
+        }
+
+        // 正在使用该影片的房间会被清空当前影片，随后广播新的影片库。
+        clearVideoFromRooms(fileName);
+        res.json({ ok: true, id: fileName });
+        broadcastLibrary().catch(() => {});
+    });
+
+    app.get('/api/network', (req, res) => {
+        const addresses = listLanAddresses();
+        res.json({
+            port: actualPort,
+            primary: addresses[0]?.address || null,
+            addresses,
+        });
+    });
+
     app.post('/api/rooms', (req, res) => {
         const room = createRoom();
         res.status(201).json({ room: publicRoomInfo(room, req) });
@@ -838,7 +980,12 @@ export function createSynchroServer(options = {}) {
             jsonError(res, 404, 'ROOM_NOT_FOUND', '房间不存在或已经结束');
             return;
         }
-        res.json({ room: publicRoomInfo(room, req) });
+        const hostOverride = hostOverrideFromQuery(req);
+        if (hostOverride.error) {
+            jsonError(res, 400, 'INVALID_HOST', hostOverride.error);
+            return;
+        }
+        res.json({ room: publicRoomInfo(room, req, hostOverride.host) });
     });
 
     app.get('/api/rooms/:code/qr', async (req, res, next) => {
@@ -847,8 +994,13 @@ export function createSynchroServer(options = {}) {
             jsonError(res, 404, 'ROOM_NOT_FOUND', '房间不存在或已经结束');
             return;
         }
+        const hostOverride = hostOverrideFromQuery(req);
+        if (hostOverride.error) {
+            jsonError(res, 400, 'INVALID_HOST', hostOverride.error);
+            return;
+        }
         try {
-            const joinUrl = buildJoinUrl(req, room.id);
+            const joinUrl = buildJoinUrl(req, room.id, hostOverride.host);
             const svg = await QRCode.toString(joinUrl, {
                 type: 'svg',
                 width: 420,

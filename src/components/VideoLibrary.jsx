@@ -1,20 +1,29 @@
 import { useState } from 'react';
-import { App as AntdApp, Button, Progress, Spin, Tag, Tooltip, Upload } from 'antd';
+import { Alert, App as AntdApp, Button, Flex, List, Popconfirm, Progress, Spin, Tag, Typography, Upload } from 'antd';
 import {
     CloudUploadOutlined,
+    DeleteOutlined,
     PlayCircleOutlined,
     ReloadOutlined,
-    VideoCameraOutlined,
 } from '@ant-design/icons';
 import { Card, Text } from '@cyrxdzj/cyrx-design';
 
-import { uploadVideo } from '../lib/api.js';
+import { deleteVideo, uploadVideo } from '../lib/api.js';
 import { formatFileSize } from '../lib/playback.js';
 
 const ALLOWED_VIDEO_EXTENSION = /\.(mp4|webm|ogg|ogv|mov|m4v)$/i;
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024 * 1024;
 
-export default function VideoLibrary({ videos, loading, error, currentVideoId, onSelect, onRefresh, onUploaded, connected }) {
+export default function VideoLibrary({
+    videos,
+    loading,
+    error,
+    currentVideoId,
+    onSelect,
+    onRefresh,
+    onUploaded,
+    connected,
+}) {
     const { message } = AntdApp.useApp();
     const [uploading, setUploading] = useState(null);
 
@@ -47,33 +56,29 @@ export default function VideoLibrary({ videos, loading, error, currentVideoId, o
         }
     };
 
+    const handleDelete = async (video) => {
+        try {
+            await deleteVideo(video.id);
+            message.success(`已删除：${video.title}`);
+            onRefresh?.();
+        } catch (deleteError) {
+            message.error(deleteError?.message || '删除影片失败，请重试');
+        }
+    };
+
     return (
-        <Card
-            simple_mode
-            custom_style={{
-                padding: 'clamp(16px, 2vw, 24px)',
-                borderRadius: '26px',
-            }}
-        >
-            <div className="section-head">
-                <div>
-                    <div className="eyebrow">影片库</div>
-                    <Text type="h4" bold>
-                        选择要同步放映的视频
-                    </Text>
-                </div>
-                <Tooltip title="刷新影片列表">
+        <Card>
+            <Flex vertical gap={12}>
+                <Flex justify="space-between" align="center">
+                    <Text type="h3">影片库</Text>
                     <Button
-                        shape="circle"
                         icon={<ReloadOutlined />}
                         onClick={onRefresh}
                         loading={loading}
-                        aria-label="刷新影片列表"
+                        aria-label="刷新影片库"
                     />
-                </Tooltip>
-            </div>
+                </Flex>
 
-            <div className="library-upload">
                 <Upload
                     accept=".mp4,.webm,.ogg,.ogv,.mov,.m4v,video/mp4,video/webm,video/ogg,video/quicktime"
                     showUploadList={false}
@@ -86,91 +91,101 @@ export default function VideoLibrary({ videos, loading, error, currentVideoId, o
                         icon={<CloudUploadOutlined />}
                         loading={Boolean(uploading)}
                         disabled={Boolean(uploading)}
-                        block
                     >
                         {uploading ? '正在上传…' : '上传本地视频'}
                     </Button>
                 </Upload>
 
-                {uploading ? (
-                    <div className="upload-progress">
-                        <div className="upload-progress-head">
-                            <span className="upload-progress-name">{uploading.name}</span>
-                            <span>{Math.round(uploading.percent * 100)}%</span>
-                        </div>
-                        <Progress
-                            percent={Math.round(uploading.percent * 100)}
-                            showInfo={false}
-                            strokeColor="#2f55e8"
-                            trailColor="#e6edfb"
-                            size="small"
-                        />
-                    </div>
-                ) : (
-                    <div className="library-hint">
-                        支持 MP4（H.264 + AAC）、WebM 等浏览器可直接播放的格式，单个文件最大 8GB。
-                    </div>
+                {uploading && (
+                    <Flex vertical gap={4}>
+                        <Typography.Text ellipsis>{uploading.name}</Typography.Text>
+                        <Progress percent={Math.round(uploading.percent * 100)} size="small" />
+                    </Flex>
                 )}
-            </div>
 
-            <div className="video-list">
+                <Text>支持 MP4（H.264 + AAC）、WebM 等浏览器可直接播放的格式，单个文件最大 8GB。</Text>
+
                 {loading && videos.length === 0 && (
-                    <div className="list-state">
+                    <Flex justify="center">
                         <Spin />
-                        <span>正在读取影片库…</span>
-                    </div>
+                    </Flex>
                 )}
 
                 {!loading && error && videos.length === 0 && (
-                    <div className="list-state list-state--error">
-                        <span>{error}</span>
-                        <Button size="small" icon={<ReloadOutlined />} onClick={onRefresh}>
-                            重新加载
-                        </Button>
-                    </div>
+                    <Alert
+                        type="error"
+                        showIcon
+                        message={error}
+                        action={
+                            <Button size="small" onClick={onRefresh}>
+                                重试
+                            </Button>
+                        }
+                    />
                 )}
 
-                {!loading && !error && videos.length === 0 && (
-                    <div className="list-state">
-                        <VideoCameraOutlined className="list-state-icon" />
-                        <span>影片库还是空的，先上传一个视频吧。</span>
-                    </div>
+                {loading && videos.length > 0 && !error && (
+                    <Typography.Text type="secondary">正在刷新影片列表…</Typography.Text>
                 )}
 
-                {videos.map((video) => {
-                    const isCurrent = video.id === currentVideoId;
-                    const fileName = video.id;
-                    return (
-                        <button
-                            key={video.id}
-                            type="button"
-                            className={`video-item${isCurrent ? ' video-item--current' : ''}`}
-                            onClick={() => onSelect(video)}
-                            disabled={!connected}
-                            title={connected ? `同步放映：${video.title}` : '正在连接中心服务器'}
-                        >
-                            <span className="video-item-icon">
-                                <PlayCircleOutlined />
-                            </span>
-                            <span className="video-item-main">
-                                <span className="video-item-title">{video.title}</span>
-                                <span className="video-item-meta">
-                                    {formatFileSize(video.size)}
-                                    <span className="dot">·</span>
-                                    {fileName === 'demo.mp4' ? '自带演示视频' : '本地影片'}
-                                </span>
-                            </span>
-                            {isCurrent ? (
-                                <Tag color="blue" bordered={false} className="video-item-tag">
-                                    当前
-                                </Tag>
-                            ) : (
-                                <span className="video-item-action">放映</span>
-                            )}
-                        </button>
-                    );
-                })}
-            </div>
+                {!loading && !error && videos.length === 0 && <Text>影片库还是空的，先上传一个视频吧。</Text>}
+
+                {videos.length > 0 && (
+                    <List
+                        size="small"
+                        dataSource={videos}
+                        renderItem={(video) => {
+                            const isCurrent = video.id === currentVideoId;
+                            return (
+                                <List.Item
+                                    actions={[
+                                        isCurrent ? (
+                                            <Tag key="current" color="#000088">
+                                                当前
+                                            </Tag>
+                                        ) : (
+                                            <Button
+                                                key="play"
+                                                size="small"
+                                                type="primary"
+                                                icon={<PlayCircleOutlined />}
+                                                disabled={!connected}
+                                                onClick={() => onSelect(video)}
+                                            >
+                                                放映
+                                            </Button>
+                                        ),
+                                        <Popconfirm
+                                            key="delete"
+                                            title={`删除「${video.title}」？`}
+                                            description="删除后无法恢复，正在放映这部影片的房间也会停止播放。"
+                                            okText="删除"
+                                            cancelText="取消"
+                                            okButtonProps={{ danger: true }}
+                                            onConfirm={() => handleDelete(video)}
+                                        >
+                                            <Button
+                                                danger
+                                                type="text"
+                                                icon={<DeleteOutlined />}
+                                                aria-label={`删除 ${video.title}`}
+                                            />
+                                        </Popconfirm>,
+                                    ].filter(Boolean)}
+                                >
+                                    <Flex align="center" gap={8}>
+                                        <PlayCircleOutlined />
+                                        <Flex vertical gap={0}>
+                                            <Text>{video.title}</Text>
+                                            <Text>{formatFileSize(video.size)}</Text>
+                                        </Flex>
+                                    </Flex>
+                                </List.Item>
+                            );
+                        }}
+                    />
+                )}
+            </Flex>
         </Card>
     );
 }

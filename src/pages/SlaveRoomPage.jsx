@@ -1,16 +1,11 @@
 import { useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { App as AntdApp, Button, Popconfirm, Result, Spin, Tag } from 'antd';
+import { Alert, App as AntdApp, Button, Flex, Popconfirm, Progress, Result, Spin, Tag } from 'antd';
 import {
-    CheckCircleFilled,
-    CloudDownloadOutlined,
     DisconnectOutlined,
-    ExclamationCircleOutlined,
-    LoadingOutlined,
     LogoutOutlined,
     MutedOutlined,
     ReloadOutlined,
-    SyncOutlined,
     WifiOutlined,
 } from '@ant-design/icons';
 import { Card, Text } from '@cyrxdzj/cyrx-design';
@@ -80,18 +75,8 @@ export default function SlaveRoomPage() {
     };
 
     const renderResult = ({ title, subTitle }) => (
-        <PageFrame
-            navActive="slave"
-            onNavigate={handleTitleNavigate}
-            shellClassName="page-shell page-shell--narrow"
-        >
-            <Card
-                simple_mode
-                custom_style={{
-                    padding: 'clamp(22px, 3vw, 40px)',
-                    borderRadius: '30px',
-                }}
-            >
+        <PageFrame navActive="slave" onNavigate={handleTitleNavigate}>
+            <Card>
                 <Result
                     status="warning"
                     icon={<DisconnectOutlined />}
@@ -132,29 +117,19 @@ export default function SlaveRoomPage() {
 
     if (!state) {
         return (
-            <PageFrame
-                navActive="slave"
-                onNavigate={handleTitleNavigate}
-                shellClassName="page-shell page-shell--narrow"
-            >
-                <Card
-                    simple_mode
-                    custom_style={{
-                        padding: 'clamp(24px, 4vw, 48px)',
-                        borderRadius: '30px',
-                    }}
-                >
-                    <div className="center-state">
+            <PageFrame navActive="slave" onNavigate={handleTitleNavigate}>
+                <Card>
+                    <Flex vertical align="center" gap={12}>
                         <Spin size="large" />
-                        <Text type="h4" bold>
+                        <Text type="h4">
                             {status === 'reconnecting' ? '正在重新连接中心服务器…' : `正在加入房间 ${roomCode}…`}
                         </Text>
-                        <div className="center-state-text">
+                        <Text>
                             {status === 'reconnecting'
                                 ? '连接恢复后会自动读取房间里的影片和播放状态。'
                                 : '正在连接中心服务器并读取房间状态'}
-                        </div>
-                    </div>
+                        </Text>
+                    </Flex>
                 </Card>
             </PageFrame>
         );
@@ -164,108 +139,86 @@ export default function SlaveRoomPage() {
     const isPlaying = Boolean(state.isPlaying);
     const masterOnline = Boolean(presence?.masterOnline);
     const connected = status === 'open';
+    const cacheType = cacheStats.failed > 0 ? 'error' : cacheStats.ready === cacheStats.total ? 'success' : 'info';
+    const cacheMessage =
+        cacheStats.total === 0
+            ? ''
+            : cacheStats.failed > 0
+              ? `有 ${cacheStats.failed} 部影片下载失败`
+              : cacheStats.ready === cacheStats.total
+                ? `全部 ${cacheStats.total} 部影片已下载到本机`
+                : `正在下载全部影片 ${cacheStats.ready}/${cacheStats.total}`;
 
     return (
-        <PageFrame navActive="slave" onNavigate={handleTitleNavigate} shellClassName="page-shell page-shell--room">
-            <div className="slave-room">
-                {status === 'reconnecting' && (
-                    <div className="room-banner" role="status">
-                        <LoadingOutlined spin />
-                        与中心服务器的连接中断，正在自动重连…画面会按最后一次同步状态继续播放。
-                    </div>
-                )}
-                {status !== 'reconnecting' && !masterOnline && (
-                    <div className="room-banner" role="status">
-                        <DisconnectOutlined />
-                        主控暂时离线，正在等待主控重新连接。你仍然可以暂停、播放或调整进度。
-                    </div>
-                )}
+        <PageFrame navActive="slave" onNavigate={handleTitleNavigate}>
+            {status === 'reconnecting' && (
+                <Alert
+                    type="warning"
+                    showIcon
+                    message="与中心服务器的连接中断，正在自动重连…画面会按最后一次同步状态继续播放。"
+                />
+            )}
+            {status !== 'reconnecting' && !masterOnline && (
+                <Alert
+                    type="warning"
+                    showIcon
+                    message="主控暂时离线，正在等待主控重新连接。你仍然可以暂停、播放或调整进度。"
+                />
+            )}
 
-                {cacheStats.total > 0 && (
-                    <div
-                        className={`cache-status ${
-                            cacheStats.failed > 0
-                                ? 'cache-status--error'
-                                : cacheStats.ready === cacheStats.total
-                                  ? 'cache-status--ready'
-                                  : 'cache-status--loading'
-                        }`}
-                        role="status"
-                    >
-                        <span className="cache-status-icon">
-                            {cacheStats.failed > 0 ? (
-                                <ExclamationCircleOutlined />
-                            ) : cacheStats.ready === cacheStats.total ? (
-                                <CheckCircleFilled />
-                            ) : (
-                                <CloudDownloadOutlined />
-                            )}
-                        </span>
-                        <span className="cache-status-copy">
-                            <strong>
+            {cacheStats.total > 0 && (
+                <Alert
+                    type={cacheType}
+                    showIcon
+                    message={cacheMessage}
+                    description={
+                        <Flex vertical gap={4}>
+                            <Text>
                                 {cacheStats.failed > 0
-                                    ? `有 ${cacheStats.failed} 部影片下载失败`
-                                    : cacheStats.ready === cacheStats.total
-                                      ? `全部 ${cacheStats.total} 部影片已下载到本机`
-                                      : `正在下载全部影片 ${cacheStats.ready}/${cacheStats.total}`}
-                            </strong>
-                            <small>
-                                {cacheStats.failed > 0
-                                    ? '当前影片也可以在播放器里单独重新下载；其余影片请点击右侧按钮重试。'
+                                    ? '当前影片也可以在播放器里单独重新下载，其余影片可点击右侧按钮重试。'
                                     : cacheStats.ready === cacheStats.total
                                       ? '完整缓存已就绪，播放、暂停和拖动进度都只读本机数据，不再需要网络缓冲。'
                                       : '完整下载后播放更稳定；主控当前选中的影片会优先下载。'}
-                            </small>
+                            </Text>
                             {cacheStats.failed === 0 &&
                                 cacheStats.ready !== cacheStats.total &&
                                 cacheStats.progress !== null && (
-                                    <span className="cache-status-progress" aria-hidden="true">
-                                        <span style={{ width: `${Math.round(cacheStats.progress * 100)}%` }} />
-                                    </span>
+                                    <Progress
+                                        percent={Math.round(cacheStats.progress * 100)}
+                                        size="small"
+                                        showInfo={false}
+                                    />
                                 )}
-                        </span>
-                        {cacheStats.failed > 0 && (
+                        </Flex>
+                    }
+                    action={
+                        cacheStats.failed > 0 ? (
                             <Button size="small" icon={<ReloadOutlined />} onClick={retryFailed}>
                                 重试下载
                             </Button>
-                        )}
-                    </div>
-                )}
+                        ) : undefined
+                    }
+                />
+            )}
 
-                <Card
-                    simple_mode
-                    custom_style={{
-                        padding: 'clamp(14px, 2vw, 24px)',
-                        borderRadius: '28px',
-                    }}
-                >
-                    <div className="player-head">
-                        <div className="player-head-copy">
-                            <div className="eyebrow">房间 {roomCode} · 从控端</div>
-                            <Text
-                                type="h3"
-                                bold
-                                custom_style={{
-                                    display: 'block',
-                                    fontSize: 'clamp(20px, 2.2vw, 30px)',
-                                    lineHeight: 1.3,
-                                }}
-                            >
-                                {video?.title || '等待主控选择影片'}
-                            </Text>
-                        </div>
-                        <div className="player-head-tags">
+            <Card>
+                <Flex vertical gap={12}>
+                    <Flex justify="space-between" align="flex-start" wrap gap={8}>
+                        <Flex vertical gap={0}>
+                            <Text type="h4">房间 {roomCode} · 从控端</Text>
+                            <Text type="h3">{video?.title || '等待主控选择影片'}</Text>
+                        </Flex>
+                        <Flex align="center" wrap gap={4}>
                             <RoleTag role="slave" />
                             <ConnectionTag status={status} />
                             <Tag
-                                color={masterOnline ? 'success' : 'warning'}
+                                color={masterOnline ? 'green' : 'orange'}
                                 icon={masterOnline ? <WifiOutlined /> : <DisconnectOutlined />}
-                                className="status-tag"
                             >
                                 {masterOnline ? '主控在线' : '主控离线'}
                             </Tag>
                             {video && (
-                                <Tag color={isPlaying ? 'green' : 'default'} className="status-tag">
+                                <Tag color={isPlaying ? 'green' : 'default'}>
                                     {isPlaying ? '播放中' : '已暂停'}
                                 </Tag>
                             )}
@@ -276,12 +229,10 @@ export default function SlaveRoomPage() {
                                 cancelText="取消"
                                 onConfirm={() => navigate('/')}
                             >
-                                <Button icon={<LogoutOutlined />} className="head-action-button">
-                                    离开房间
-                                </Button>
+                                <Button icon={<LogoutOutlined />}>离开房间</Button>
                             </Popconfirm>
-                        </div>
-                    </div>
+                        </Flex>
+                    </Flex>
 
                     <SyncPlayer
                         state={state}
@@ -292,29 +243,13 @@ export default function SlaveRoomPage() {
                         resolveVideoSource={getVideoSource}
                         onRetrySource={retryVideo}
                     />
-                </Card>
 
-                <div className="slave-notes">
-                    <div className="slave-note">
-                        <span className="slave-note-icon slave-note-icon--muted">
-                            <MutedOutlined />
-                        </span>
-                        <span>
-                            <strong>本机保持静音</strong>
-                            <small>从控端只同步画面、不输出声音，也没有音量控件。需要声音请使用主控设备。</small>
-                        </span>
-                    </div>
-                    <div className="slave-note">
-                        <span className="slave-note-icon slave-note-icon--sync">
-                            <SyncOutlined />
-                        </span>
-                        <span>
-                            <strong>操作面向全体设备</strong>
-                            <small>你在这里播放、暂停或拖动进度，房间内所有屏幕都会一起变化。</small>
-                        </span>
-                    </div>
-                </div>
-            </div>
+                    <Flex align="center" gap={8}>
+                        <MutedOutlined />
+                        <Text>从控端只同步画面、不输出声音，也没有音量控件。需要声音请使用主控设备。</Text>
+                    </Flex>
+                </Flex>
+            </Card>
         </PageFrame>
     );
 }

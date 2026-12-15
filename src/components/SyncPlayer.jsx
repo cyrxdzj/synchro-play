@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { App as AntdApp, Button, Slider, Spin } from 'antd';
+import { App as AntdApp, Button, Flex, Slider, Spin, Tooltip } from 'antd';
 import {
     CaretRightOutlined,
     ExclamationCircleOutlined,
     FullscreenExitOutlined,
     FullscreenOutlined,
+    LockOutlined,
     MutedOutlined,
     PauseOutlined,
     ReloadOutlined,
     SoundOutlined,
+    UnlockOutlined,
     VideoCameraOutlined,
 } from '@ant-design/icons';
+import { Text } from '@cyrxdzj/cyrx-design';
 
 import { expectedPosition, formatTime } from '../lib/playback.js';
+
+const CONTROLS_HIDE_DELAY_MS = 2600;
 
 function describeMediaError(error) {
     switch (error?.code) {
@@ -35,7 +40,8 @@ function describeMediaError(error) {
  * 所有端看到的画面都以服务器广播的房间状态为准：
  * - 状态里只有“锚点位置 + 锚点服务器时间 + 是否播放”，客户端用与服务器对齐后的时钟外推；
  * - 每隔一小段时间检查画面与目标位置的偏差：小偏差微调播放速度，大偏差直接 seek；
- * - 从控端的 video 永远保持 muted 且音量为 0，从控端也不渲染任何音量控件。
+ * - 从控端的 video 永远保持 muted 且音量为 0，从控端也不渲染任何音量控件；
+ * - 全屏和状态栏锁定只是本机状态，不参与房间同步。
  */
 export default function SyncPlayer({
     state,
@@ -57,6 +63,11 @@ export default function SyncPlayer({
     sendControlRef.current = sendControl;
     const isMasterRef = useRef(isMaster);
     isMasterRef.current = isMaster;
+    const connectedRef = useRef(connected);
+    connectedRef.current = connected;
+    const hideTimerRef = useRef(null);
+    const isFullscreenRef = useRef(false);
+    const controlsLockedRef = useRef(false);
 
     const video = state?.video || null;
     const videoId = video?.id || null;
@@ -70,8 +81,6 @@ export default function SyncPlayer({
     const sourceStatus = sourceInfo?.status || (video ? 'downloading' : null);
     const sourceProgress = typeof sourceInfo?.progress === 'number' ? sourceInfo.progress : null;
     const sourceKey = videoId && sourceUrl ? `${videoId}|${sourceUrl}` : null;
-    const connectedRef = useRef(connected);
-    connectedRef.current = connected;
 
     const [readySourceKey, setReadySourceKey] = useState(null);
     const [localDuration, setLocalDuration] = useState(0);
@@ -83,6 +92,8 @@ export default function SyncPlayer({
     const [masterVolume, setMasterVolume] = useState(1);
     const [masterMuted, setMasterMuted] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
+    const [controlsVisible, setControlsVisible] = useState(true);
+    const [controlsLocked, setControlsLocked] = useState(false);
 
     const scrubbingRef = useRef(false);
     const blockedRef = useRef(false);
@@ -91,6 +102,11 @@ export default function SyncPlayer({
     const lastHardSeekAtRef = useRef(0);
 
     const activeError = mediaError && mediaError.videoId === videoId ? mediaError : null;
+    const activeErrorRef = useRef(null);
+    activeErrorRef.current = activeError;
+    isFullscreenRef.current = isFullscreen;
+    controlsLockedRef.current = controlsLocked;
+
     const isReady = sourceKey !== null && readySourceKey === sourceKey;
     const isDownloadingSource = Boolean(video) && !sourceUrl && sourceStatus !== 'error';
     const isSourceError = Boolean(video) && !sourceUrl && sourceStatus === 'error';
@@ -195,7 +211,7 @@ export default function SyncPlayer({
         [enforceSilence, tryPlay],
     );
 
-    // 切换影片时，重置与旧影片相关的本地状态。
+    // 切换影片或本机缓存来源时，重置与旧来源相关的本地状态。
     useEffect(() => {
         setLocalDuration(0);
         setMediaError(null);
@@ -218,7 +234,7 @@ export default function SyncPlayer({
         reconcile(true);
     }, [state?.revision, sourceKey, reconcile]);
 
-    // 定时检查：小偏差用播放速率纠正，大偏差直接 seek。
+    // 定时检查：小偏差用播放速率纠正，大偏差在冷却后 seek。
     useEffect(() => {
         const tick = () => {
             const currentState = stateRef.current;
@@ -311,20 +327,6 @@ export default function SyncPlayer({
         };
     }, [reconcile]);
 
-    // 全屏只属于当前设备：只改变本地布局，不发送任何 WebSocket 消息，也不会同步给其他设备。
-    useEffect(() => {
-        const handleFullscreenChange = () => {
-            const element = document.fullscreenElement || document.webkitFullscreenElement || null;
-            setIsFullscreen(Boolean(element && element === playerRootRef.current));
-        };
-        document.addEventListener('fullscreenchange', handleFullscreenChange);
-        document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
-        return () => {
-            document.removeEventListener('fullscreenchange', handleFullscreenChange);
-            document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
-        };
-    }, []);
-
     // 主控端：应用本机音量；从控端：强制静音。
     useEffect(() => {
         const videoElement = videoRef.current;
@@ -341,6 +343,87 @@ export default function SyncPlayer({
             enforceSilence();
         }
     }, [isMaster, masterVolume, masterMuted, sourceKey, enforceSilence]);
+
+    // 全屏只属于当前设备：只改变本地布局，不发送任何 WebSocket 消息，也不会同步给其他设备。
+    useEffect(() => {
+        const handleFullscreenChange = () => {
+            const element = document.fullscreenElement || document.webkitFullscreenElement || null;
+            setIsFullscreen(Boolean(element && element === playerRootRef.current));
+        };
+        document.addEventListener('fullscreenchange', handleFullscreenChange);
+        document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+        return () => {
+            document.removeEventListener('fullscreenchange', handleFullscreenChange);
+            document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+        };
+    }, []);
+
+    const clearHideTimer = useCallback(() => {
+        if (hideTimerRef.current) {
+            window.clearTimeout(hideTimerRef.current);
+            hideTimerRef.current = null;
+        }
+    }, []);
+
+    const showControls = useCallback(() => {
+        setControlsVisible(true);
+        clearHideTimer();
+        if (!isFullscreenRef.current || controlsLockedRef.current) return;
+        if (!stateRef.current?.isPlaying || blockedRef.current || activeErrorRef.current) return;
+        hideTimerRef.current = window.setTimeout(() => {
+            hideTimerRef.current = null;
+            if (
+                isFullscreenRef.current &&
+                !controlsLockedRef.current &&
+                stateRef.current?.isPlaying &&
+                !blockedRef.current &&
+                !activeErrorRef.current &&
+                !scrubbingRef.current
+            ) {
+                setControlsVisible(false);
+            }
+        }, CONTROLS_HIDE_DELAY_MS);
+    }, [clearHideTimer]);
+
+    // 进入全屏后开始计时；退出全屏时恢复并清理计时器。
+    useEffect(() => {
+        if (!isFullscreen) {
+            clearHideTimer();
+            setControlsVisible(true);
+            return undefined;
+        }
+        showControls();
+        return clearHideTimer;
+    }, [isFullscreen, clearHideTimer, showControls]);
+
+    // 暂停、出错或锁定时状态栏保持显示；播放中且未锁定时自动淡出。
+    useEffect(() => {
+        if (!isFullscreen) return;
+        if (controlsLocked || !isPlaying || activeError || autoplayBlocked) {
+            clearHideTimer();
+            setControlsVisible(true);
+            return;
+        }
+        showControls();
+    }, [isFullscreen, controlsLocked, isPlaying, activeError, autoplayBlocked, clearHideTimer, showControls]);
+
+    // 全屏下鼠标移动、触摸或按键时显示状态栏并重新开始自动隐藏计时。
+    useEffect(() => {
+        if (!isFullscreen) return undefined;
+        const handleActivity = () => showControls();
+        document.addEventListener('pointermove', handleActivity, { passive: true });
+        document.addEventListener('pointerdown', handleActivity, { passive: true });
+        document.addEventListener('touchstart', handleActivity, { passive: true });
+        document.addEventListener('keydown', handleActivity);
+        return () => {
+            document.removeEventListener('pointermove', handleActivity);
+            document.removeEventListener('pointerdown', handleActivity);
+            document.removeEventListener('touchstart', handleActivity);
+            document.removeEventListener('keydown', handleActivity);
+        };
+    }, [isFullscreen, showControls]);
+
+    useEffect(() => clearHideTimer, [clearHideTimer]);
 
     const handleLoadedMetadata = () => {
         const videoElement = videoRef.current;
@@ -442,6 +525,7 @@ export default function SyncPlayer({
         displayTimeRef.current = value;
         setDisplayTime(value);
         sendControlRef.current?.({ action: 'seek', position: value });
+        showControls();
     };
 
     const handleVolumeChange = (value) => {
@@ -484,6 +568,10 @@ export default function SyncPlayer({
         }
     };
 
+    const toggleControlsLock = () => {
+        setControlsLocked((locked) => !locked);
+    };
+
     const knownDuration = Math.max(
         Number.isFinite(localDuration) ? localDuration : 0,
         Number.isFinite(state?.duration) ? state.duration : 0,
@@ -496,10 +584,11 @@ export default function SyncPlayer({
     const currentTimeLabel = formatTime(scrubValue !== null ? scrubValue : displayTime);
     const totalTimeLabel = knownDuration > 0 ? formatTime(knownDuration) : '--:--';
     const audioIsMuted = masterMuted || masterVolume === 0;
+    const playerClassName = `sync-player${isFullscreen && !controlsVisible ? ' sync-player--controls-hidden' : ''}`;
 
     return (
-        <div ref={playerRootRef} className="sync-player">
-            <div className={`stage${video ? ' stage--has-video' : ''}`}>
+        <Flex ref={playerRootRef} vertical gap={12} className={playerClassName}>
+            <Flex align="center" justify="center" className="stage">
                 {video && sourceUrl ? (
                     <video
                         key={`${videoId}:${sourceUrl}`}
@@ -518,23 +607,27 @@ export default function SyncPlayer({
                         onPlay={enforceSilence}
                     />
                 ) : !video ? (
-                    <div className="stage-empty">
-                        <div className="stage-empty-icon">
-                            <VideoCameraOutlined />
-                        </div>
-                        <div className="stage-empty-title">
+                    <Flex vertical align="center" gap={8} className="stage-empty">
+                        <VideoCameraOutlined className="stage-empty-icon" />
+                        <span className="stage-empty-title">
                             {isMaster ? '还没有选择影片' : '等待主控选择影片'}
-                        </div>
-                        <div className="stage-empty-text">
+                        </span>
+                        <span className="stage-empty-text">
                             {isMaster
                                 ? '在“影片库”中选择或上传一个视频，它会立即出现在所有从控的屏幕上。'
                                 : '你已成功加入房间，主控选片后，画面会自动出现在这里并保持同步。'}
-                        </div>
-                    </div>
+                        </span>
+                    </Flex>
                 ) : null}
 
                 {isDownloadingSource && (
-                    <div className="stage-overlay stage-overlay--soft">
+                    <Flex
+                        vertical
+                        align="center"
+                        justify="center"
+                        gap={8}
+                        className="stage-overlay stage-overlay--soft"
+                    >
                         <Spin size="large" />
                         <div className="stage-overlay-title">正在下载影片到本机…</div>
                         <div className="stage-overlay-text">
@@ -542,16 +635,17 @@ export default function SyncPlayer({
                                 ? `已完成 ${Math.round(sourceProgress * 100)}%，下载完成后自动对齐进度并播放。`
                                 : '从控端会先完整下载影片，播放时不再需要网络缓冲。'}
                         </div>
-                        {sourceProgress !== null && (
-                            <div className="stage-progress" aria-hidden="true">
-                                <span style={{ width: `${Math.round(sourceProgress * 100)}%` }} />
-                            </div>
-                        )}
-                    </div>
+                    </Flex>
                 )}
 
                 {isSourceError && (
-                    <div className="stage-overlay stage-overlay--error">
+                    <Flex
+                        vertical
+                        align="center"
+                        justify="center"
+                        gap={8}
+                        className="stage-overlay stage-overlay--error"
+                    >
                         <ExclamationCircleOutlined className="stage-overlay-icon" />
                         <div className="stage-overlay-title">影片下载失败</div>
                         <div className="stage-overlay-text">
@@ -564,38 +658,62 @@ export default function SyncPlayer({
                                 重新下载
                             </Button>
                         )}
-                    </div>
+                    </Flex>
                 )}
 
                 {video && sourceUrl && !isReady && !activeError && (
-                    <div className="stage-overlay stage-overlay--soft">
+                    <Flex
+                        vertical
+                        align="center"
+                        justify="center"
+                        gap={8}
+                        className="stage-overlay stage-overlay--soft"
+                    >
                         <Spin size="large" />
                         <div className="stage-overlay-title">正在加载视频…</div>
-                    </div>
+                    </Flex>
                 )}
 
                 {video && isReady && buffering && isPlaying && !activeError && !autoplayBlocked && (
-                    <div className="stage-overlay stage-overlay--soft">
+                    <Flex
+                        vertical
+                        align="center"
+                        justify="center"
+                        gap={8}
+                        className="stage-overlay stage-overlay--soft"
+                    >
                         <Spin />
                         <div className="stage-overlay-title">
                             {resolveVideoSource ? '正在对齐播放进度…' : '缓冲中，正在追赶同步进度…'}
                         </div>
-                    </div>
+                    </Flex>
                 )}
 
                 {video && activeError && (
-                    <div className="stage-overlay stage-overlay--error">
+                    <Flex
+                        vertical
+                        align="center"
+                        justify="center"
+                        gap={8}
+                        className="stage-overlay stage-overlay--error"
+                    >
                         <ExclamationCircleOutlined className="stage-overlay-icon" />
                         <div className="stage-overlay-title">无法播放这个视频</div>
                         <div className="stage-overlay-text">{describeMediaError(activeError)}</div>
                         <Button icon={<ReloadOutlined />} onClick={handleRetryLoad}>
                             重新加载
                         </Button>
-                    </div>
+                    </Flex>
                 )}
 
                 {video && isReady && isPlaying && autoplayBlocked && !activeError && (
-                    <div className="stage-overlay stage-overlay--unlock">
+                    <Flex
+                        vertical
+                        align="center"
+                        justify="center"
+                        gap={8}
+                        className="stage-overlay stage-overlay--unlock"
+                    >
                         <div className="stage-overlay-title">需要点击一下才能开始播放</div>
                         <div className="stage-overlay-text">
                             {isMaster
@@ -605,52 +723,59 @@ export default function SyncPlayer({
                         <Button type="primary" size="large" icon={<CaretRightOutlined />} onClick={handleUnlockClick}>
                             点击继续播放
                         </Button>
-                    </div>
+                    </Flex>
                 )}
-            </div>
+            </Flex>
 
-            <div className="player-bar">
-                <div className="player-bar-top">
-                    <div className="player-bar-left">
+            <Flex vertical gap={8} className="player-controls">
+                <Flex justify="space-between" align="center" wrap gap={8}>
+                    <Flex align="center" wrap gap={8}>
                         <Button
                             type="primary"
                             size="large"
-                            className="play-button"
                             icon={isPlaying ? <PauseOutlined /> : <CaretRightOutlined />}
                             disabled={!canControl}
                             onClick={togglePlayback}
                         >
                             {isPlaying ? '暂停' : '播放'}
                         </Button>
-                        <div className="time-readout" aria-live="off">
-                            <span className="time-current">{currentTimeLabel}</span>
-                            <span className="time-sep">/</span>
-                            <span className="time-total">{totalTimeLabel}</span>
-                        </div>
+                        <Text>
+                            {currentTimeLabel} / {totalTimeLabel}
+                        </Text>
                         {fullscreenSupported && (
-                            <Button
-                                className="fullscreen-button"
-                                icon={isFullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
-                                onClick={toggleFullscreen}
-                                disabled={!video}
-                                aria-label={isFullscreen ? '退出全屏' : '全屏播放'}
-                            >
-                                <span className="fullscreen-button-label">{isFullscreen ? '退出全屏' : '全屏'}</span>
-                            </Button>
-                        )}
-                    </div>
-
-                    <div className="player-bar-right">
-                        {isMaster ? (
-                            <div className="volume-control">
-                                <span className="volume-label">主控声音</span>
+                            <Tooltip title={isFullscreen ? '退出全屏' : '全屏'}>
                                 <Button
-                                    type="text"
                                     shape="circle"
-                                    icon={audioIsMuted ? <MutedOutlined /> : <SoundOutlined />}
-                                    onClick={toggleMute}
-                                    aria-label={audioIsMuted ? '打开主控声音' : '静音主控声音'}
+                                    icon={isFullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+                                    onClick={toggleFullscreen}
+                                    disabled={!video}
+                                    aria-label={isFullscreen ? '退出全屏' : '全屏'}
                                 />
+                            </Tooltip>
+                        )}
+                        <Tooltip title={controlsLocked ? '解锁状态栏' : '锁定状态栏（全屏下保持显示）'}>
+                            <Button
+                                type={controlsLocked ? 'primary' : 'default'}
+                                shape="circle"
+                                icon={controlsLocked ? <LockOutlined /> : <UnlockOutlined />}
+                                onClick={toggleControlsLock}
+                                aria-label={controlsLocked ? '解锁状态栏' : '锁定状态栏'}
+                            />
+                        </Tooltip>
+                    </Flex>
+
+                    <Flex align="center" wrap gap={8}>
+                        {isMaster ? (
+                            <>
+                                <Text>主控声音</Text>
+                                <Tooltip title={audioIsMuted ? '打开主控声音' : '静音主控声音'}>
+                                    <Button
+                                        shape="circle"
+                                        icon={audioIsMuted ? <MutedOutlined /> : <SoundOutlined />}
+                                        onClick={toggleMute}
+                                        aria-label={audioIsMuted ? '打开主控声音' : '静音主控声音'}
+                                    />
+                                </Tooltip>
                                 <Slider
                                     className="volume-slider"
                                     min={0}
@@ -661,18 +786,16 @@ export default function SyncPlayer({
                                     tooltip={{ formatter: (value) => `${Math.round(Number(value) * 100)}%` }}
                                     aria-label="主控音量"
                                 />
-                            </div>
+                            </>
                         ) : (
-                            <span className="silent-pill">
-                                <MutedOutlined />
-                                从控已静音 · 仅同步画面
-                            </span>
+                            <Text>
+                                <MutedOutlined /> 从控已静音，仅同步画面
+                            </Text>
                         )}
-                    </div>
-                </div>
+                    </Flex>
+                </Flex>
 
                 <Slider
-                    className="progress-slider"
                     min={0}
                     max={sliderMax}
                     step={0.1}
@@ -683,7 +806,7 @@ export default function SyncPlayer({
                     tooltip={{ formatter: (value) => formatTime(Number(value)) }}
                     aria-label="播放进度"
                 />
-            </div>
-        </div>
+            </Flex>
+        </Flex>
     );
 }

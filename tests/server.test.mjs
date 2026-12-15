@@ -7,6 +7,7 @@ import test from 'node:test';
 import { WebSocket } from 'ws';
 
 import { createSynchroServer } from '../server/server.js';
+import { extractRoomCodeFromQrData } from '../src/lib/qr.js';
 
 class WsClient {
     constructor(url) {
@@ -454,4 +455,143 @@ test('结束房间会通知所有连接并立即失效', async (t) => {
 
     assert.equal((await fetch(`${ctx.base}/api/rooms/${room.id}`)).status, 404);
     assert.equal((await fetch(`${ctx.base}/api/rooms/${room.id}`, { method: 'DELETE' })).status, 404);
+});
+
+test('二维码内容解析：支持完整加入链接、相对路径和 6 位连接码', () => {
+    assert.equal(extractRoomCodeFromQrData('http://192.168.137.1:3011/join/ab12cd'), 'AB12CD');
+    assert.equal(extractRoomCodeFromQrData('https://media.example.com/join/ABC234?x=1'), 'ABC234');
+    assert.equal(extractRoomCodeFromQrData('http://example.com/x/join/XYZ789#hash'), 'XYZ789');
+    assert.equal(extractRoomCodeFromQrData('room: /join/JKLM23'), 'JKLM23');
+    assert.equal(extractRoomCodeFromQrData('ABCDEF'), 'ABCDEF');
+    assert.equal(extractRoomCodeFromQrData('abcdef'), 'ABCDEF');
+    assert.equal(extractRoomCodeFromQrData('this is not a qr code'), null);
+    assert.equal(extractRoomCodeFromQrData('http://example.com/join/TOO-LONG'), null);
+    assert.equal(extractRoomCodeFromQrData('http://example.com/about/ABCDEF'), null);
+    assert.equal(extractRoomCodeFromQrData(''), null);
+});
+
+test('本机 IP 列表与二维码 IP 覆盖（自动 / 指定 IPv4 / 非法输入）', async (t) => {
+    const ctx = await setup(t);
+    const port = new URL(ctx.base).port;
+    const room = await ctx.createRoom();
+
+    const networkResponse = await fetch(`${ctx.base}/api/network`);
+    assert.equal(networkResponse.status, 200);
+    const network = await networkResponse.json();
+    assert.equal(network.port, Number(port));
+    assert.ok(Array.isArray(network.addresses));
+    for (const item of network.addresses) {
+        assert.match(item.address, /^\d{1,3}(\.\d{1,3}){3}$/);
+        assert.equal(typeof item.name, 'string');
+    }
+    if (network.addresses.length > 0) {
+        assert.equal(network.primary, network.addresses[0].address);
+        assert.equal(network.addresses[0].recommended, true);
+    }
+
+    // 不指定 host 时仍然自动选择地址。
+    const autoRoom = await (await fetch(`${ctx.base}/api/rooms/${room.id}`)).json();
+    assert.equal(autoRoom.room.qrHost, null);
+    assert.equal(autoRoom.room.qrUrl, `/api/rooms/${room.id}/qr`);
+    assert.match(autoRoom.room.joinUrl, new RegExp(`/join/${room.id}$`));
+
+    // 强制指定 IPv4：加入链接、二维码地址都使用服务器返回的覆盖结果。
+    const customIp = '192.168.137.1';
+    const customResponse = await fetch(`${ctx.base}/api/rooms/${room.id}?host=${customIp}`);
+    assert.equal(customResponse.status, 200);
+    const customRoom = (await customResponse.json()).room;
+    assert.equal(customRoom.qrHost, customIp);
+    assert.equal(customRoom.joinUrl, `http://${customIp}:${port}/join/${room.id}`);
+    assert.equal(customRoom.qrUrl, `/api/rooms/${room.id}/qr?host=${customIp}`);
+
+    const customQr = await fetch(`${ctx.base}${customRoom.qrUrl}`);
+    assert.equal(customQr.status, 200);
+    assert.match(customQr.headers.get('content-type'), /image\/svg\+xml/);
+    assert.match(await customQr.text(), /<svg[\s>]/);
+
+    // 非法 host 会被拒绝，不会生成奇怪的二维码内容。
+    for (const badHost of ['not-an-ip', '999.1.1.1', '192.168.1.20:3011', 'example.com']) {
+        const roomResponse = await fetch(`${ctx.base}/api/rooms/${room.id}?host=${encodeURIComponent(badHost)}`);
+        assert.equal(roomResponse.status, 400, `房间接口应拒绝 ${badHost}`);
+        assert.equal((await roomResponse.json()).error, 'INVALID_HOST');
+        const qrResponse = await fetch(`${ctx.base}/api/rooms/${room.id}/qr?host=${encodeURIComponent(badHost)}`);
+        assert.equal(qrResponse.status, 400, `二维码接口应拒绝 ${badHost}`);
+    }
+
+    assert.equal((await fetch(`${ctx.base}/api/rooms/ZZZZZZ?host=${customIp}`)).status, 404);
+    assert.equal((await fetch(`${ctx.base}/api/rooms/${room.id}/qr?host=`)).status, 200);
+});
+
+test('删除影片：删除接口、影片库广播、正在使用该影片的房间清空画面', async (t) => {
+    const ctx = await setup(t);
+    const room = await ctx.createRoom();
+    const master = await ctx.join('master', room.id);
+    const slave = await ctx.join('slave', room.id);
+
+    // 上传第二部影片，并在房间中选中它。
+    const upload = await fetch(`${ctx.base}/api/videos`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'video/mp4',
+            'x-file-name': encodeURIComponent('待删除影片.mp4'),
+        },
+        body: Buffer.from('to-be-deleted-video'),
+    });
+    assert.equal(upload.status, 201);
+    const extraVideo = (await upload.json()).video;
+    await Promise.all([
+        master.next((message) => message.type === 'library' && message.videos.length === 2, 'master upload library'),
+        slave.next((message) => message.type === 'library' && message.videos.length === 2, 'slave upload library'),
+    ]);
+    master.send({ type: 'control', action: 'select-video', videoId: extraVideo.id });
+    await nextRoomState(slave, (state) => state.video?.id === extraVideo.id, 'selected extra video');
+    master.send({ type: 'control', action: 'play' });
+    await nextRoomState(slave, (state) => state.isPlaying, 'extra video playing');
+
+    const deleteResponse = await fetch(`${ctx.base}/api/videos/${encodeURIComponent(extraVideo.id)}`, {
+        method: 'DELETE',
+    });
+    assert.equal(deleteResponse.status, 200);
+    assert.deepEqual(await deleteResponse.json(), { ok: true, id: extraVideo.id });
+
+    // 正在使用该影片的房间会被清空当前影片。
+    const [masterCleared, slaveCleared] = await Promise.all([
+        nextRoomState(master, (state) => state.video === null, 'master video cleared'),
+        nextRoomState(slave, (state) => state.video === null, 'slave video cleared'),
+    ]);
+    assert.equal(masterCleared.state.isPlaying, false);
+    assert.equal(slaveCleared.state.position, 0);
+
+    const [masterLibrary, slaveLibrary] = await Promise.all([
+        master.next((message) => message.type === 'library', 'master library after delete'),
+        slave.next((message) => message.type === 'library', 'slave library after delete'),
+    ]);
+    assert.equal(masterLibrary.videos.length, 1);
+    assert.equal(slaveLibrary.videos.length, 1);
+    assert.ok(masterLibrary.videos.every((video) => video.id !== extraVideo.id));
+
+    const listing = await (await fetch(`${ctx.base}/api/videos`)).json();
+    assert.deepEqual(listing.videos.map((video) => video.id), ['clip.mp4']);
+    assert.equal((await fetch(`${ctx.base}/media/${encodeURIComponent(extraVideo.id)}`)).status, 404);
+
+    // 不存在或文件名非法的删除请求。
+    assert.equal((await fetch(`${ctx.base}/api/videos/missing.mp4`, { method: 'DELETE' })).status, 404);
+    assert.equal((await fetch(`${ctx.base}/api/videos/note.txt`, { method: 'DELETE' })).status, 404);
+    assert.equal(
+        (await fetch(`${ctx.base}/api/videos/..%2F..%2Fpackage.json`, { method: 'DELETE' })).status,
+        404,
+    );
+
+    // 删除没有房间使用的影片同样正常。
+    const deleteClip = await fetch(`${ctx.base}/api/videos/clip.mp4`, { method: 'DELETE' });
+    assert.equal(deleteClip.status, 200);
+    assert.deepEqual((await (await fetch(`${ctx.base}/api/videos`)).json()).videos, []);
+
+    // 删除事件不会影响 WebSocket 连接，后续仍然可以创建/加入其他房间。
+    master.send({ type: 'control', action: 'select-video', videoId: 'clip.mp4' });
+    const missing = await master.next(
+        (message) => message.type === 'error' && message.code === 'VIDEO_NOT_FOUND',
+        'VIDEO_NOT_FOUND after delete',
+    );
+    assert.equal(missing.fatal, false);
 });

@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom';
+import { Flex } from 'antd';
 import { Background, HeadNavigator } from '@cyrxdzj/cyrx-design';
 
 import pageBackground from '../assets/page-background.webp';
@@ -8,16 +9,11 @@ import { TITLE_NAV_ITEMS, navigateFromTitle } from '../lib/titleNav.js';
  * 所有页面统一使用 CyrxDesign 的 Background：
  * - 与参考主页一致的背景图 + 吸顶标题栏；
  * - 标题栏左侧 Logo、中间标题、右侧 HeadNavigator；
- * - Card 固定 simple_mode，不提供任何设置入口来改变它。
+ * - 页面内容统一使用默认样式的 Card（不启用 SimpleMode、不添加蓝色边框）。
  *
  * 若页面处于需要确认才能离开的状态（例如主控房间），可以传入 onNavigate 拦截导航。
  */
-export default function PageFrame({
-    navActive = 'home',
-    onNavigate,
-    children,
-    shellClassName = 'page-shell page-shell--wide',
-}) {
+export default function PageFrame({ navActive = 'home', onNavigate, children }) {
     const navigate = useNavigate();
 
     const handleNavigate = (key) => {
@@ -48,7 +44,9 @@ export default function PageFrame({
                 </HeadNavigator>
             }
         >
-            <div className={shellClassName}>{children}</div>
+            <Flex vertical gap={16}>
+                {children}
+            </Flex>
         </Background>
     );
 }

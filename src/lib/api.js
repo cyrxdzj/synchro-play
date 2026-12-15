@@ -46,9 +46,14 @@ export async function createRoom() {
     return data.room;
 }
 
-export async function getRoom(code) {
-    const data = await requestJson(`/api/rooms/${encodeURIComponent(code)}`);
+export async function getRoom(code, host = null) {
+    const query = host ? `?host=${encodeURIComponent(host)}` : '';
+    const data = await requestJson(`/api/rooms/${encodeURIComponent(code)}${query}`);
     return data.room;
+}
+
+export async function fetchNetworkInfo() {
+    return requestJson('/api/network');
 }
 
 export async function closeRoom(code) {
@@ -58,6 +63,10 @@ export async function closeRoom(code) {
 export async function fetchVideos() {
     const data = await requestJson('/api/videos');
     return Array.isArray(data?.videos) ? data.videos : [];
+}
+
+export async function deleteVideo(videoId) {
+    return requestJson(`/api/videos/${encodeURIComponent(videoId)}`, { method: 'DELETE' });
 }
 
 /**

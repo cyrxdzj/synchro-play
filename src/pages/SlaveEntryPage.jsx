@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button, Input } from 'antd';
+import { Alert, Button, Col, Flex, Input, Row } from 'antd';
 import {
     ArrowRightOutlined,
     KeyOutlined,
@@ -9,18 +9,17 @@ import {
     SyncOutlined,
     TeamOutlined,
 } from '@ant-design/icons';
-import { Card, Paragraph, Text } from '@cyrxdzj/cyrx-design';
+import { Card, Text } from '@cyrxdzj/cyrx-design';
 
 import PageFrame from '../components/PageFrame.jsx';
+import QrScannerModal from '../components/QrScannerModal.jsx';
 import { isValidRoomCode, normalizeRoomCode } from '../lib/playback.js';
-
-const ENTRY_BODY =
-    '连接码显示在主控端的二维码下方，共 6 位字母或数字。输入后即可加入房间，从控端不会输出任何声音。';
 
 export default function SlaveEntryPage() {
     const navigate = useNavigate();
     const [code, setCode] = useState('');
     const [error, setError] = useState('');
+    const [scannerOpen, setScannerOpen] = useState(false);
 
     const handleChange = (event) => {
         setCode(normalizeRoomCode(event.target.value));
@@ -37,173 +36,109 @@ export default function SlaveEntryPage() {
         navigate(`/join/${normalized}`);
     };
 
+    const handleScanned = (scannedCode) => {
+        setScannerOpen(false);
+        setCode(scannedCode);
+        setError('');
+        navigate(`/join/${scannedCode}`);
+    };
+
     return (
-        <PageFrame navActive="slave" shellClassName="page-shell page-shell--narrow">
-            <div className="entry-grid">
-                <Card
-                    simple_mode
-                    custom_style={{
-                        padding: 'clamp(22px, 3.2vw, 38px)',
-                        borderRadius: '30px',
-                    }}
-                >
-                    <div className="entry-icon">
-                        <MobileOutlined />
-                    </div>
-                    <div className="eyebrow">从控加入</div>
-                    <Text
-                        type="h2"
-                        bold
-                        custom_style={{
-                            display: 'block',
-                            fontSize: 'clamp(26px, 3.4vw, 38px)',
-                            lineHeight: 1.25,
-                            marginTop: '6px',
-                        }}
-                    >
-                        输入连接码，加入放映
-                    </Text>
-                    <Paragraph
-                        custom_style={{
-                            margin: '14px 0 0',
-                            fontFamily: 'inherit',
-                            fontSize: '15px',
-                            lineHeight: 1.8,
-                            whiteSpace: 'pre-wrap',
-                            color: '#4a587c',
-                        }}
-                    >
-                        {ENTRY_BODY}
-                    </Paragraph>
+        <PageFrame navActive="slave">
+            <Row gutter={[16, 16]}>
+                <Col xs={24} lg={12}>
+                    <Card>
+                        <Flex vertical gap={12}>
+                            <Flex align="center" gap={8}>
+                                <MobileOutlined />
+                                <Text type="h3">输入连接码，加入放映</Text>
+                            </Flex>
+                            <Text>
+                                连接码显示在主控端的二维码下方，共 6 位字母或数字。输入后即可加入房间，从控端不会输出任何声音。
+                            </Text>
+                            <Flex vertical gap={4}>
+                                <Text>6 位连接码</Text>
+                                <Input
+                                    id="room-code-input"
+                                    size="large"
+                                    value={code}
+                                    onChange={handleChange}
+                                    onPressEnter={handleJoin}
+                                    prefix={<KeyOutlined />}
+                                    placeholder="例如 AB12CD"
+                                    maxLength={6}
+                                    autoComplete="off"
+                                    autoCorrect="off"
+                                    autoCapitalize="characters"
+                                    spellCheck={false}
+                                    status={error ? 'error' : ''}
+                                />
+                                {error ? (
+                                    <Alert type="error" showIcon message={error} />
+                                ) : (
+                                    <Text>不区分大小写，输入满 6 位后会自动转为大写。</Text>
+                                )}
+                            </Flex>
+                            <Flex gap={8} wrap>
+                                <Button
+                                    type="primary"
+                                    size="large"
+                                    icon={<ArrowRightOutlined />}
+                                    disabled={!isValidRoomCode(code)}
+                                    onClick={handleJoin}
+                                >
+                                    加入房间
+                                </Button>
+                                <Button size="large" icon={<QrcodeOutlined />} onClick={() => setScannerOpen(true)}>
+                                    扫码加入
+                                </Button>
+                            </Flex>
+                            <Text>从控端全程静音，只同步播放画面；暂停、播放和进度调整对所有设备生效。</Text>
+                        </Flex>
+                    </Card>
+                </Col>
 
-                    <div className="code-field">
-                        <label className="code-label" htmlFor="room-code-input">
-                            6 位连接码
-                        </label>
-                        <Input
-                            id="room-code-input"
-                            className="code-input"
-                            size="large"
-                            value={code}
-                            onChange={handleChange}
-                            onPressEnter={handleJoin}
-                            prefix={<KeyOutlined />}
-                            placeholder="例如 AB12CD"
-                            maxLength={6}
-                            autoComplete="off"
-                            autoCorrect="off"
-                            autoCapitalize="characters"
-                            spellCheck={false}
-                            status={error ? 'error' : ''}
-                        />
-                        {error ? (
-                            <div className="form-error">{error}</div>
-                        ) : (
-                            <div className="code-helper">不区分大小写，输入满 6 位后会自动转为大写。</div>
-                        )}
-                    </div>
-
-                    <Button
-                        type="primary"
-                        size="large"
-                        block
-                        icon={<ArrowRightOutlined />}
-                        disabled={!isValidRoomCode(code)}
-                        onClick={handleJoin}
-                        className="entry-submit"
-                    >
-                        加入房间
-                    </Button>
-
-                    <div className="entry-silent-note">
-                        <span className="silent-dot" />
-                        从控端全程静音，只同步播放画面；暂停、播放和进度调整对所有设备生效。
-                    </div>
-                </Card>
-
-                <div className="entry-side">
-                    <Card
-                        simple_mode
-                        custom_style={{
-                            padding: 'clamp(18px, 2.2vw, 26px)',
-                            borderRadius: '28px',
-                        }}
-                    >
-                        <div className="section-head">
-                            <div>
-                                <div className="eyebrow">有二维码？</div>
-                                <Text type="h4" bold>
-                                    直接扫码更省事
+                <Col xs={24} lg={12}>
+                    <Flex vertical gap={16}>
+                        <Card>
+                            <Flex vertical gap={12}>
+                                <Flex align="center" gap={8}>
+                                    <QrcodeOutlined />
+                                    <Text type="h3">直接扫码更省事</Text>
+                                </Flex>
+                                <Text>
+                                    用手机相机扫描主控屏幕上的二维码会自动打开从控页面；也可以直接在本页打开摄像头扫码，支持在有多个摄像头的设备上切换摄像头。
                                 </Text>
-                            </div>
-                            <span className="section-head-icon">
-                                <QrcodeOutlined />
-                            </span>
-                        </div>
-                        <Paragraph
-                            custom_style={{
-                                margin: '12px 0 0',
-                                fontFamily: 'inherit',
-                                fontSize: '15px',
-                                lineHeight: 1.8,
-                                whiteSpace: 'pre-wrap',
-                                color: '#4a587c',
-                            }}
-                        >
-                            {'用手机相机扫描主控屏幕上的二维码，会自动打开从控页面并加入同一个房间，无需再输入连接码。'}
-                        </Paragraph>
-                        <div className="scan-hint">
-                            <QrcodeOutlined />
-                            <span>
-                                主控端展示二维码
-                                <ArrowRightOutlined />
-                                扫码
-                                <ArrowRightOutlined />
-                                自动加入
-                            </span>
-                        </div>
-                    </Card>
+                                <Button size="large" block icon={<QrcodeOutlined />} onClick={() => setScannerOpen(true)}>
+                                    打开摄像头扫码
+                                </Button>
+                            </Flex>
+                        </Card>
 
-                    <Card
-                        simple_mode
-                        custom_style={{
-                            padding: 'clamp(18px, 2.2vw, 26px)',
-                            borderRadius: '28px',
-                        }}
-                    >
-                        <div className="eyebrow">加入之后</div>
-                        <ul className="entry-points">
-                            <li>
-                                <span className="entry-point-icon entry-point-icon--blue">
-                                    <SyncOutlined />
-                                </span>
-                                <span>
-                                    <strong>自动对齐画面</strong>
-                                    <small>主控选片、暂停、播放或拖动进度，你的画面会同步跟上。</small>
-                                </span>
-                            </li>
-                            <li>
-                                <span className="entry-point-icon entry-point-icon--green">
+                        <Card>
+                            <Flex vertical gap={8}>
+                                <Flex align="center" gap={8}>
                                     <TeamOutlined />
-                                </span>
-                                <span>
-                                    <strong>你也能控制所有人</strong>
-                                    <small>从控端的播放、暂停、进度条操作同样会同步到整个房间。</small>
-                                </span>
-                            </li>
-                            <li>
-                                <span className="entry-point-icon entry-point-icon--orange">
-                                    <MobileOutlined />
-                                </span>
-                                <span>
-                                    <strong>无需安装 App</strong>
-                                    <small>手机、平板、电脑的现代浏览器直接打开页面即可。</small>
-                                </span>
-                            </li>
-                        </ul>
-                    </Card>
-                </div>
-            </div>
+                                    <Text type="h3">加入之后</Text>
+                                </Flex>
+                                <Text>
+                                    <SyncOutlined /> 自动对齐画面：主控选片、暂停、播放或拖动进度，你的画面会同步跟上。
+                                </Text>
+                                <Text>
+                                    <TeamOutlined /> 你也能控制所有人：从控端的播放、暂停、进度条操作同样会同步到整个房间。
+                                </Text>
+                                <Text>
+                                    <MobileOutlined /> 全量下载影片：加入后会完整下载影片库，播放时无需网络缓冲。
+                                </Text>
+                            </Flex>
+                        </Card>
+                    </Flex>
+                </Col>
+            </Row>
+
+            {scannerOpen && (
+                <QrScannerModal onClose={() => setScannerOpen(false)} onScanned={handleScanned} />
+            )}
         </PageFrame>
     );
 }
