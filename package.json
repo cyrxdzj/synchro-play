@@ -1,0 +1,40 @@
+{
+  "name": "synchro-play",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "局域网多设备同步放映厅：Express 中心服务器 + React 主控端/从控端",
+  "license": "Apache-2.0",
+  "author": "cyrxdzj",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cyrxdzj/synchro-play.git"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c blue,magenta \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "node --watch server/index.js",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "test": "node --test tests/server.test.mjs"
+  },
+  "dependencies": {
+    "@ant-design/icons": "^5.6.1",
+    "@cyrxdzj/cyrx-design": "0.1.0",
+    "antd": "^5.29.3",
+    "express": "^4.22.3",
+    "qrcode": "^1.5.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.30.0",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.7.0",
+    "concurrently": "^9.2.1",
+    "vite": "^5.4.21"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
