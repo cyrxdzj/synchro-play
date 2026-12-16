@@ -7,7 +7,7 @@ import { TITLE_NAV_ITEMS, navigateFromTitle } from '../lib/titleNav.js';
 
 /**
  * 所有页面统一使用 CyrxDesign 的 Background：
- * - 与参考主页一致的背景图 + 吸顶标题栏；
+ * - 与参考主页一致的背景图（《明日方舟：终末地》摄影作品 提弗洛斯01）+ 吸顶标题栏；
  * - 标题栏左侧 Logo、中间标题、右侧 HeadNavigator；
  * - 页面内容统一使用默认样式的 Card（不启用 SimpleMode、不添加蓝色边框）。
  *
@@ -28,7 +28,7 @@ export default function PageFrame({ navActive = 'home', onNavigate, children }) 
     return (
         <Background
             background_img={pageBackground}
-            background_img_size={{ width: 2520, height: 1440 }}
+            background_img_size={{ width: 3840, height: 2160 }}
             title_logo="/brand-wordmark.svg"
             title="同步放映厅"
             title_end_component={

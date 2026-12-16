@@ -88,6 +88,10 @@ export default function HomePage() {
                                     <SyncOutlined /> 所有人可控制：房间里的任意设备都能播放、暂停、调整进度。
                                 </Text>
                             </Flex>
+                            <NextLine />
+                            <Text>
+                                <TeamOutlined /> 同一局域网内的手机、平板、电脑都可以作为从控
+                            </Text>
                         </Card>
 
                         <Card>
@@ -187,12 +191,6 @@ export default function HomePage() {
                     </Flex>
                 </Col>
             </Row>
-
-            <Flex justify="center" align="center" wrap gap={8}>
-                <Text>
-                    <TeamOutlined /> 同一局域网内的手机、平板、电脑都可以作为从控
-                </Text>
-            </Flex>
         </PageFrame>
     );
 }

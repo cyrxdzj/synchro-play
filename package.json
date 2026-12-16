@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@ant-design/icons": "^5.6.1",
-    "@cyrxdzj/cyrx-design": "0.1.0",
+    "@cyrxdzj/cyrx-design": "^0.1.0",
     "antd": "^5.29.3",
     "express": "^4.22.3",
     "jsqr": "^1.4.0",

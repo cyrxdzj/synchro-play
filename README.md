@@ -40,7 +40,7 @@
 | --- | --- |
 | 中心服务器 | Node.js、Express 4、`ws`（WebSocket）、`qrcode` |
 | 前端 | React 18、React Router 6、Ant Design 5、`@ant-design/icons`、`jsqr` |
-| 组件库 | `@cyrxdzj/cyrx-design@0.1.0`，来自本机 Verdaccio `http://127.0.0.1:4873` |
+| 组件库 | `@cyrxdzj/cyrx-design`（npm 上的 latest 版本 `0.1.0`，来自 npm 公共源） |
 | 构建 | Vite 5 |
 | 测试 | Node.js 内置测试运行器（`node --test`） |
 
@@ -48,10 +48,10 @@
 
 ## 快速开始
 
-环境要求：Node.js ≥ 18（本项目在 Node 24 上开发与验证）、npm；本机已启动 Verdaccio 并发布了 `@cyrxdzj/cyrx-design@0.1.0`。
+环境要求：Node.js ≥ 18（本项目在 Node 24 上开发与验证）、npm。
 
 ```powershell
-# 1. 安装依赖（.npmrc 已把 @cyrxdzj 作用域指向本地 Verdaccio）
+# 1. 安装依赖（@cyrxdzj/cyrx-design 从 npm 公共源获取）
 npm install
 
 # 2. 构建前端（生成 dist/）
@@ -244,7 +244,6 @@ synchro-play/
 ├─ LICENSE                  # Apache License 2.0
 ├─ index.html
 ├─ vite.config.js
-├─ .npmrc                   # @cyrxdzj 作用域指向 127.0.0.1:4873
 └─ package.json
 ```
 
@@ -380,7 +379,8 @@ npm test
 ## 字体与素材
 
 - 界面字体：霞鹜文楷（LXGW WenKai）完整字体，位于 `public/fonts/lxgw-wenkai-regular.ttf`；字体为开源字体，标题粗体由浏览器合成。
-- 首页背景图与整体标题栏风格参考 `D:\dengzijun\gitee\cyrxdzj_blog_cd` 的主页，背景图位于 `src/assets/page-background.webp`。
+- 页面背景图使用《明日方舟：终末地》摄影作品“提弗洛斯01”（原图 3840×2160），已转为 WebP 格式并位于 `src/assets/page-background.webp`；标题栏结构参考 `D:\dengzijun\gitee\cyrxdzj_blog_cd` 的主页。
+- 界面截图使用主服务器影片库中的《明日方舟：终末地》干员叙事影片“洛茜—追随英雄的背影”，画面取自 2 分 14 秒处。
 - 演示视频 `media/demo.mp4` 为本项目使用 FFmpeg 生成的测试画面 + 440Hz 音频，仅用于验证同步与主控声音。
 
 ## 许可证
