@@ -10,6 +10,7 @@ import {
     PauseOutlined,
     ReloadOutlined,
     SoundOutlined,
+    SwapOutlined,
     UnlockOutlined,
     VideoCameraOutlined,
 } from '@ant-design/icons';
@@ -41,7 +42,7 @@ function describeMediaError(error) {
  * - 状态里只有“锚点位置 + 锚点服务器时间 + 是否播放”，客户端用与服务器对齐后的时钟外推；
  * - 每隔一小段时间检查画面与目标位置的偏差：小偏差微调播放速度，大偏差直接 seek；
  * - 从控端的 video 永远保持 muted 且音量为 0，从控端也不渲染任何音量控件；
- * - 全屏和状态栏锁定只是本机状态，不参与房间同步。
+ * - 全屏、状态栏锁定和画面镜像只是本机状态，不参与房间同步。
  */
 export default function SyncPlayer({
     state,
@@ -94,6 +95,8 @@ export default function SyncPlayer({
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [controlsVisible, setControlsVisible] = useState(true);
     const [controlsLocked, setControlsLocked] = useState(false);
+    const [mirrorHorizontal, setMirrorHorizontal] = useState(false);
+    const [mirrorVertical, setMirrorVertical] = useState(false);
 
     const scrubbingRef = useRef(false);
     const blockedRef = useRef(false);
@@ -585,6 +588,9 @@ export default function SyncPlayer({
     const totalTimeLabel = knownDuration > 0 ? formatTime(knownDuration) : '--:--';
     const audioIsMuted = masterMuted || masterVolume === 0;
     const playerClassName = `sync-player${isFullscreen && !controlsVisible ? ' sync-player--controls-hidden' : ''}`;
+    const videoClassName = `stage-video${mirrorHorizontal ? ' stage-video--mirror-horizontal' : ''}${
+        mirrorVertical ? ' stage-video--mirror-vertical' : ''
+    }`;
 
     return (
         <Flex ref={playerRootRef} vertical gap={12} className={playerClassName}>
@@ -593,7 +599,7 @@ export default function SyncPlayer({
                     <video
                         key={`${videoId}:${sourceUrl}`}
                         ref={videoRef}
-                        className="stage-video"
+                        className={videoClassName}
                         src={sourceUrl}
                         playsInline
                         preload="auto"
@@ -760,6 +766,28 @@ export default function SyncPlayer({
                                 icon={controlsLocked ? <LockOutlined /> : <UnlockOutlined />}
                                 onClick={toggleControlsLock}
                                 aria-label={controlsLocked ? '解锁状态栏' : '锁定状态栏'}
+                            />
+                        </Tooltip>
+                        <Tooltip title={mirrorHorizontal ? '关闭左右镜像' : '开启左右镜像'}>
+                            <Button
+                                type={mirrorHorizontal ? 'primary' : 'default'}
+                                shape="circle"
+                                icon={<SwapOutlined />}
+                                onClick={() => setMirrorHorizontal((value) => !value)}
+                                disabled={!video}
+                                aria-label="左右镜像"
+                                aria-pressed={mirrorHorizontal}
+                            />
+                        </Tooltip>
+                        <Tooltip title={mirrorVertical ? '关闭上下镜像' : '开启上下镜像'}>
+                            <Button
+                                type={mirrorVertical ? 'primary' : 'default'}
+                                shape="circle"
+                                icon={<SwapOutlined rotate={90} />}
+                                onClick={() => setMirrorVertical((value) => !value)}
+                                disabled={!video}
+                                aria-label="上下镜像"
+                                aria-pressed={mirrorVertical}
                             />
                         </Tooltip>
                     </Flex>

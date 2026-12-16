@@ -62,6 +62,18 @@ body {
     height: 100%;
     background: #000000;
     object-fit: contain;
+    --mirror-x: 1;
+    --mirror-y: 1;
+    transform: scaleX(var(--mirror-x)) scaleY(var(--mirror-y));
+}
+
+/* 画面镜像只改变本机视频元素的绘制方向，不影响同步状态和其他设备。 */
+.stage-video--mirror-horizontal {
+    --mirror-x: -1;
+}
+
+.stage-video--mirror-vertical {
+    --mirror-y: -1;
 }
 
 .stage-empty {
